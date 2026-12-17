@@ -27,6 +27,11 @@ function parseVapidConfig(env: RelayWorkerEnv): VapidConfig | undefined {
   }
 }
 
+function parsePreviewGraceMs(env: RelayWorkerEnv): number {
+  const parsed = Number(env.PREVIEW_GRACE_MS)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 5000) : 0
+}
+
 function parseAllowedAuthorityDids(env: RelayWorkerEnv): string[] | undefined {
   const raw = env.ALLOWED_AUTHORITY_DIDS?.trim()
   if (!raw) return undefined
@@ -60,6 +65,7 @@ export class SpaceRelayDurableObject {
       dispatcher,
       renewalPort,
       allowedAuthorityDids,
+      previewGraceMs: parsePreviewGraceMs(this.env),
       runtime: 'cloudflare',
       vapidPublicKey: this.env.VAPID_PUBLIC_KEY ?? null
     })
@@ -68,7 +74,8 @@ export class SpaceRelayDurableObject {
     if (
       pathname.endsWith('confirmRegistration') ||
       pathname.endsWith('notifySpaceUpdate') ||
-      pathname.endsWith('test-push')
+      pathname.endsWith('test-push') ||
+      pathname.endsWith('/spaces/preview')
     ) {
       const bodyPreview = await response
         .clone()

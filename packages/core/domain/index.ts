@@ -8,6 +8,7 @@ export type {
 } from './entities/space-registration.dto'
 export {
   DEFAULT_RENEWAL_INTERVAL_SECONDS,
+  MAX_PREVIEWS_PER_MINUTE,
   MAX_SUBSCRIPTIONS_PER_SPACE,
   SpaceRegistration
 } from './entities/space-registration.entity'

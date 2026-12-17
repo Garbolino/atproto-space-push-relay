@@ -3,6 +3,7 @@ import type {
   PushSubscriptionTarget
 } from '../../domain/entities/space-registration.dto'
 import type { PushDeliveryOutcome, PushDispatcherPort } from '../../domain/ports/relay.ports'
+import { encryptWebPushPayload } from './web-push-encryption'
 
 export interface VapidConfig {
   subject: string
@@ -77,12 +78,40 @@ export class MultiTransportPushDispatcher implements PushDispatcherPort {
 
   private async deliverWebPush(
     target: Extract<PushSubscriptionTarget, { transport: 'webpush' }>,
-    _signal: BlindPushSignal
+    signal: BlindPushSignal
   ): Promise<PushDeliveryOutcome> {
     const headers: Record<string, string> = {
       TTL: String(this.ttlSeconds),
-      Urgency: 'high',
-      'Content-Length': '0'
+      Urgency: 'high'
+    }
+
+    // With a writer-staged E2EE preview and subscription keys, send it as an RFC 8291 encrypted
+    // payload so the device can show the real text offline. Otherwise stay a zero-payload tickle.
+    let body: Uint8Array | undefined
+    if (signal.preview && target.keys?.p256dh && target.keys.auth) {
+      try {
+        body = await encryptWebPushPayload({
+          p256dh: target.keys.p256dh,
+          auth: target.keys.auth,
+          plaintext: utf8(
+            JSON.stringify({
+              v: 1,
+              kind: signal.kind,
+              space: signal.space,
+              preview: signal.preview
+            })
+          )
+        })
+      } catch {
+        body = undefined
+      }
+    }
+    if (body) {
+      headers['Content-Encoding'] = 'aes128gcm'
+      headers['Content-Type'] = 'application/octet-stream'
+      headers['Content-Length'] = String(body.length)
+    } else {
+      headers['Content-Length'] = '0'
     }
 
     if (this.vapid) {
@@ -91,11 +120,11 @@ export class MultiTransportPushDispatcher implements PushDispatcherPort {
       headers.Authorization = `vapid t=${jwt}, k=${this.vapid.publicKeyBase64Url}`
     }
 
-    // RFC 8030 blind wake-up (zero-payload tickle): push providers see zero app data
+    // Push providers see either nothing (tickle) or RFC 8291 ciphertext of an E2EE preview
     const res = await this.fetchFn(target.endpoint, {
       method: 'POST',
       headers,
-      body: '',
+      body: body ? toArrayBuffer(body) : '',
       redirect: 'manual',
       signal: AbortSignal.timeout(10_000)
     })
@@ -123,7 +152,8 @@ export class MultiTransportPushDispatcher implements PushDispatcherPort {
     const body = JSON.stringify({
       kind: signal.kind,
       space: signal.space,
-      spaceRev: signal.spaceRev
+      spaceRev: signal.spaceRev,
+      ...(signal.preview ? { preview: signal.preview } : {})
     })
     const res = await this.fetchFn(target.endpoint, {
       method: 'POST',

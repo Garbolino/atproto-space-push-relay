@@ -2,10 +2,14 @@ name = "atproto-space-push-relay"
 main = "src/worker.ts"
 compatibility_date = "2026-12-01"
 
-# Optional override if serving behind a custom domain or reverse proxy.
-# When omitted, the Worker auto-detects its own origin from request.url.
+# Optional vars:
 # [vars]
+# Override if serving behind a custom domain or reverse proxy. When omitted, the Worker
+# auto-detects its own origin from request.url.
 # PUBLIC_BASE_URL = "https://push.example.com"
+# Opt in to E2EE push previews: how long (ms, max 5000) a PDS repoWrite waits for the writer's
+# preview so the device gets one push that already carries it. Unset/0 = pure blind tickles.
+# PREVIEW_GRACE_MS = "2000"
 
 [[durable_objects.bindings]]
 name = "SPACE_RELAY"

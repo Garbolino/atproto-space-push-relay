@@ -114,6 +114,28 @@ export class SpacePushRelayClient {
     )
   }
 
+  /** Publish an opaque E2EE preview (notify-token auth) for a write that just succeeded. */
+  async publishPreview(input: {
+    space: string
+    notifyToken: string
+    preview: string
+    signal?: AbortSignal
+  }): Promise<{ mode: 'attached' | 'pushed'; delivered: number }> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/v1/spaces/preview`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${input.notifyToken}`
+      },
+      body: JSON.stringify({ space: input.space, preview: input.preview }),
+      ...(input.signal ? { signal: input.signal } : {})
+    })
+    return this.parseJson<{ mode: 'attached' | 'pushed'; delivered: number }>(
+      res,
+      'Failed to publish push preview'
+    )
+  }
+
   async sendTestPush(input: { space: string; manageToken: string }): Promise<TestPushResponse> {
     const res = await this.fetchFn(`${this.baseUrl}/api/v1/spaces/test-push`, {
       method: 'POST',

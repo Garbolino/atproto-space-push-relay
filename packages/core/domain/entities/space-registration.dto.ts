@@ -56,6 +56,13 @@ export interface SpaceRegistrationDto {
   space: string
   notifyToken: string
   manageToken: string
+  /**
+   * Expiry times of writes already announced by a writer-published preview push. The PDS
+   * repoWrite for such a write must not trigger a second (blind) push.
+   */
+  previewCredits?: string[]
+  /** Fixed-window rate limit for writer-published previews (each one triggers a push). */
+  previewWindow?: { startedAt: string; count: number }
   lastSpaceRev?: string
   confirmedAt?: string
   renewal?: RenewalConfigDto
@@ -91,4 +98,6 @@ export interface BlindPushSignal {
   repo?: string
   spaceRev?: string
   receivedAt: string
+  /** Opaque E2EE preview published by the writer; forwarded inside the push payload. */
+  preview?: string
 }

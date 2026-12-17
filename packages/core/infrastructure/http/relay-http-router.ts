@@ -1,3 +1,4 @@
+import type { PreviewRendezvous } from '../../application/preview-rendezvous'
 import { SpacePushRelay } from '../../application/space-push-relay.service'
 import type {
   NewPushSubscriptionTarget,
@@ -19,6 +20,8 @@ export interface RelayRouterDeps {
   vapidPublicKey?: string | null
   allowedAuthorityDids?: readonly string[]
   allowInsecureTargets?: boolean
+  rendezvous?: PreviewRendezvous
+  previewGraceMs?: number
 }
 
 const CORS_HEADERS: Record<string, string> = {
@@ -68,7 +71,9 @@ export async function handleRelayRequest(
     dispatcher: deps.dispatcher,
     renewalPort: deps.renewalPort,
     allowedAuthorityDids: deps.allowedAuthorityDids,
-    allowInsecureTargets: deps.allowInsecureTargets
+    allowInsecureTargets: deps.allowInsecureTargets,
+    rendezvous: deps.rendezvous,
+    previewGraceMs: deps.previewGraceMs
   })
 
   try {
@@ -149,6 +154,16 @@ export async function handleRelayRequest(
         callbackUrl: String(body.callbackUrl ?? ''),
         bearerToken: typeof body.bearerToken === 'string' ? body.bearerToken : undefined,
         intervalSeconds: typeof body.intervalSeconds === 'number' ? body.intervalSeconds : undefined
+      })
+      return jsonResponse(result)
+    }
+
+    if (request.method === 'POST' && url.pathname === '/api/v1/spaces/preview') {
+      const body = await readJsonBody(request)
+      const result = await relay.publishPreview({
+        space: String(body.space ?? ''),
+        token: readBearerToken(request),
+        preview: typeof body.preview === 'string' ? body.preview : ''
       })
       return jsonResponse(result)
     }

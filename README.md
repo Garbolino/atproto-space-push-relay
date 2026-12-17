@@ -7,7 +7,7 @@ Blind push notification relay for **AT Protocol Spaces**. It turns a Space's ser
 
 A Space host PDS announces writes by calling `com.atproto.space.notifySpaceUpdate` on an HTTPS endpoint. A phone or a browser tab cannot receive that call, and the registration expires with the Space credential (**10 minutes** by default). This relay receives the webhook on the app's behalf and fans it out to:
 
-* **Web Push** (iOS, Android, desktop browsers) as a zero-payload wake-up,
+* **Web Push** (iOS, Android, desktop browsers) as a zero-payload wake-up, or, when the writer opts in, carrying a preview the app has already end-to-end encrypted ([details](#optional-end-to-end-encrypted-previews)),
 * **UnifiedPush** distributors,
 * **HMAC-signed webhooks**.
 
@@ -102,6 +102,7 @@ The Worker uses SQLite-backed Durable Objects (`new_sqlite_classes` in [packages
 | `VAPID_PRIVATE_KEY_JWK` | Secret | For Web Push | The P-256 private key as a JSON-serialized JWK |
 | `ALLOWED_AUTHORITY_DIDS` | Secret / Var | No | Comma-separated DIDs allowed to register Spaces. If unset, any valid Space URI can register |
 | `PUBLIC_BASE_URL` | Var | No | The relay's public origin. Defaults to the origin of the incoming request. Set it when the relay sits behind a custom domain or a reverse proxy |
+| `PREVIEW_GRACE_MS` | Var | No | Milliseconds (max 5000) a `repoWrite` waits for its writer's preview, so the device gets one push that already carries it. Unset or `0` keeps pure zero-payload wake-ups. See [Optional end-to-end encrypted previews](#optional-end-to-end-encrypted-previews) |
 
 ## Integrating with `@atproto/lex-space`
 
@@ -152,11 +153,11 @@ await space.listWriters()
 
 ### Service worker
 
-A Web Push wake-up arrives with no data. The service worker shows a notification (browsers require one for `userVisibleOnly` subscriptions) and the app syncs from the PDS.
+By default a Web Push wake-up arrives with no data. The service worker shows a notification (browsers require one for `userVisibleOnly` subscriptions) and the app syncs from the PDS. To show real text, see [Optional end-to-end encrypted previews](#optional-end-to-end-encrypted-previews).
 
 ```js
 self.addEventListener('push', (event) => {
-  // event.data is null: the relay never sends a payload.
+  // event.data is null: without a writer-published preview the relay sends no payload.
   event.waitUntil(
     self.registration.showNotification('New activity', { body: 'Open the app to sync.' })
   )
@@ -180,6 +181,40 @@ A notification registration lasts only as long as the Space credential it was ma
 
    The Space's Durable Object sets an `alarm()` and, every `intervalSeconds`, sends `POST callbackUrl` with `Authorization: Bearer <bearerToken>` and the body `{ "space": "...", "notify": { "endpoint": "...", "token": "..." } }`. It sends the same request at once when the PDS reports `registrationExpired`. Your renewer needs Space read access and does the same `listWriters()` call as above. The relay never holds PDS credentials.
 
+### Optional end-to-end encrypted previews
+
+A zero-payload wake-up forces the service worker to authenticate against the PDS and fetch records before it can say anything useful. On mobile that often does not fit in the time the OS gives a push handler. Writers can instead hand the relay a short preview that the app has **already encrypted end to end** (for example with the Space's content key). The relay treats it as an opaque string and forwards it inside the Web Push payload, so the device can show real text offline.
+
+1. **Subscribe with keys.** Register the Web Push target with `keys: { p256dh, auth }` from `PushSubscription.toJSON()`. The relay uses them only to encrypt the payload (RFC 8291, `aes128gcm`). Targets without keys keep getting empty wake-ups.
+2. **Publish after the write succeeds.** The writer, holding `reg.notify` (never `manageToken`), calls:
+
+   ```bash
+   curl -X POST "$RELAY_URL/api/v1/spaces/preview" \
+     -H "authorization: Bearer $NOTIFY_TOKEN" \
+     -H "content-type: application/json" \
+     -d '{"space":"at:space/did:plc:.../com.example.chat/general","preview":"<opaque E2EE string, max 2048 chars>"}'
+   ```
+
+3. **Set `PREVIEW_GRACE_MS`** (for example `2000`) on the relay.
+
+The PDS update does not say which record was written, so the relay pairs the two by timing. If the preview arrives first, it is pushed at once and leaves a 30-second credit, so the `repoWrite` for that same write does not push again. If the `repoWrite` arrives first, it waits up to `PREVIEW_GRACE_MS` and sends a single push carrying the preview; without one it falls back to an empty wake-up. Because writers publish only after their write succeeded, the text always belongs to a record that exists. Previews are capped at 60 per minute per Space.
+
+The service worker receives `{ "v": 1, "kind": "repo_write", "space": "...", "preview": "..." }` and decrypts `preview` with keys it already holds:
+
+```js
+self.addEventListener('push', (event) => {
+  const payload = event.data ? event.data.json() : null
+  event.waitUntil(
+    (async () => {
+      const preview = payload?.preview ? await decryptWithAppKeys(payload.space, payload.preview) : null
+      await self.registration.showNotification(preview?.title ?? 'New activity', {
+        body: preview?.body ?? 'Open the app to sync.'
+      })
+    })()
+  )
+})
+```
+
 ## API reference
 
 Every request except `GET /health` is a JSON body that includes `space`, the Space URI (`at:space/<authorityDid>/<spaceType>/<skey>`). The Worker uses it to pick the Durable Object. Errors come back as `{ "error": "<CODE>", "message": "..." }`.
@@ -192,6 +227,7 @@ Every request except `GET /health` is a JSON body that includes `space`, the Spa
 | `DELETE` | `/api/v1/spaces/subscriptions` | `Bearer <manageToken>` | Removes the target named by `subscriptionId` |
 | `POST` | `/api/v1/spaces/renewal` | `Bearer <manageToken>` | Sets the renewal callback: `callbackUrl`, optional `bearerToken`, `intervalSeconds` from 60 to 3300 (default 480) |
 | `POST` | `/api/v1/spaces/test-push` | `Bearer <manageToken>` | Sends a wake-up to every target and returns the outcome for each |
+| `POST` | `/api/v1/spaces/preview` | `Bearer <notifyToken>` | Publishes an opaque, app-encrypted `preview` (max 2048 chars) for a write that just succeeded. Returns `{ mode: "attached" \| "pushed", delivered }`. `429` above 60 per minute per Space |
 | `POST` | `/xrpc/com.atproto.space.confirmRegistration` | `token` in the body | Called by the PDS. Echoes `challenge` |
 | `POST` | `/xrpc/com.atproto.space.notifySpaceUpdate` | `token` in the body | Called by the PDS with `repoWrite`, `repoRemoved`, `registrationExpired`, or `spaceDeleted` |
 
@@ -199,9 +235,9 @@ Every request except `GET /health` is a JSON body that includes `space`, the Spa
 
 | `transport` | Target fields | What the destination receives |
 | :--- | :--- | :--- |
-| `webpush` | `endpoint` | An empty request signed with VAPID. No Space data reaches the push service |
-| `unifiedpush` | `endpoint` | Unencrypted JSON: `{ kind, space, spaceRev }` |
-| `webhook` | `url`, optional `secret` | JSON: `{ kind, space, repo, spaceRev, receivedAt }`. With a `secret`, an `x-relay-signature: sha256=<hex>` header |
+| `webpush` | `endpoint`, optional `keys: { p256dh, auth }` | An empty request signed with VAPID. With `keys` and a writer-published preview, an RFC 8291 encrypted payload `{ v, kind, space, preview }`. No Space data reaches the push service |
+| `unifiedpush` | `endpoint` | Unencrypted JSON: `{ kind, space, spaceRev }`, plus `preview` when a writer published one |
+| `webhook` | `url`, optional `secret` | JSON: `{ kind, space, repo, spaceRev, receivedAt }`, plus `preview` when a writer published one. With a `secret`, an `x-relay-signature: sha256=<hex>` header |
 
 `kind` is `repo_write`, `repo_removed`, `registration_expired`, or `space_deleted`. UnifiedPush and webhook targets do see the Space URI and revision, so point them only at servers you trust with that metadata.
 

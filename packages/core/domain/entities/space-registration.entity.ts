@@ -15,6 +15,11 @@ export const DEFAULT_RENEWAL_INTERVAL_SECONDS = 480
 export const MAX_SUBSCRIPTIONS_PER_SPACE = 20
 const MIN_RENEWAL_INTERVAL_SECONDS = 60
 const MAX_RENEWAL_INTERVAL_SECONDS = 3300
+/** How long a published preview may cover the PDS repoWrite of its own write. */
+export const PREVIEW_CREDIT_TTL_SECONDS = 30
+const MAX_PREVIEW_CREDITS = 20
+export const MAX_PREVIEWS_PER_MINUTE = 60
+export const MAX_PUSH_PREVIEW_CHARS = 2048
 
 export class SpaceRegistration {
   private constructor(
@@ -25,7 +30,9 @@ export class SpaceRegistration {
     public confirmedAt: string | undefined,
     public renewal: RenewalConfigDto | undefined,
     private subscriptions: PushSubscriptionTarget[],
-    public readonly createdAt: string
+    public readonly createdAt: string,
+    private previewCredits: string[] = [],
+    private previewWindow: { startedAt: string; count: number } | undefined = undefined
   ) {}
 
   static create(space: string, now: Date = new Date()) {
@@ -54,8 +61,57 @@ export class SpaceRegistration {
       dto.confirmedAt,
       dto.renewal ? { ...dto.renewal } : undefined,
       [...dto.subscriptions],
-      dto.createdAt
+      dto.createdAt,
+      [...(dto.previewCredits ?? [])],
+      dto.previewWindow ? { ...dto.previewWindow } : undefined
     )
+  }
+
+  static assertValidPreview(preview: string) {
+    if (!preview || preview.length > MAX_PUSH_PREVIEW_CHARS) {
+      throw new RelayError(
+        `Preview must be 1-${MAX_PUSH_PREVIEW_CHARS} characters`,
+        'INVALID_PREVIEW',
+        400
+      )
+    }
+  }
+
+  /**
+   * Every published preview triggers a push, so cap them per space. Holders of the notify token
+   * (the PDS and the space's writers) are trusted, but a leaked token must not become a pager.
+   */
+  assertPreviewRateLimit(now: Date = new Date()) {
+    const nowMs = now.getTime()
+    const startedMs = this.previewWindow ? Date.parse(this.previewWindow.startedAt) : Number.NaN
+    if (!this.previewWindow || !(nowMs - startedMs < 60_000)) {
+      this.previewWindow = { startedAt: now.toISOString(), count: 0 }
+    }
+    if (this.previewWindow.count >= MAX_PREVIEWS_PER_MINUTE) {
+      throw new RelayError('Too many previews for this space', 'RATE_LIMITED', 429)
+    }
+    this.previewWindow = { ...this.previewWindow, count: this.previewWindow.count + 1 }
+  }
+
+  /** A preview push already announced a write; its upcoming PDS repoWrite needs no push. */
+  addPreviewCredit(now: Date = new Date()) {
+    this.dropExpiredCredits(now)
+    this.previewCredits.push(
+      new Date(now.getTime() + PREVIEW_CREDIT_TTL_SECONDS * 1000).toISOString()
+    )
+    if (this.previewCredits.length > MAX_PREVIEW_CREDITS) {
+      this.previewCredits = this.previewCredits.slice(-MAX_PREVIEW_CREDITS)
+    }
+  }
+
+  consumePreviewCredit(now: Date = new Date()): boolean {
+    this.dropExpiredCredits(now)
+    return this.previewCredits.shift() !== undefined
+  }
+
+  private dropExpiredCredits(now: Date) {
+    const nowMs = now.getTime()
+    this.previewCredits = this.previewCredits.filter((expiresAt) => Date.parse(expiresAt) > nowMs)
   }
 
   verifyNotifyToken(candidate: string) {
@@ -153,7 +209,9 @@ export class SpaceRegistration {
       ...(this.confirmedAt !== undefined ? { confirmedAt: this.confirmedAt } : {}),
       ...(this.renewal !== undefined ? { renewal: { ...this.renewal } } : {}),
       subscriptions: [...this.subscriptions],
-      createdAt: this.createdAt
+      createdAt: this.createdAt,
+      ...(this.previewCredits.length > 0 ? { previewCredits: [...this.previewCredits] } : {}),
+      ...(this.previewWindow ? { previewWindow: { ...this.previewWindow } } : {})
     }
   }
 }

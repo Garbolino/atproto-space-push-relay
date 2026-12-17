@@ -17,6 +17,7 @@ import {
   isValidSpaceUri,
   RelayError
 } from '../domain/relay-security'
+import { type PreviewRendezvous, sharedPreviewRendezvous } from './preview-rendezvous'
 
 export interface SpacePushRelayDeps {
   repository: SpaceRegistrationRepository
@@ -24,7 +25,15 @@ export interface SpacePushRelayDeps {
   renewalPort?: SpaceRenewalPort
   allowedAuthorityDids?: readonly string[]
   allowInsecureTargets?: boolean
+  rendezvous?: PreviewRendezvous
+  /**
+   * How long a repoWrite without a preview credit waits for the writer's preview. 0 (default)
+   * keeps the relay a pure blind tickle relay for apps whose writers never publish previews.
+   */
+  previewGraceMs?: number
 }
+
+export const DEFAULT_PREVIEW_GRACE_MS = 0
 
 export class SpacePushRelay {
   private readonly repository: SpaceRegistrationRepository
@@ -32,8 +41,12 @@ export class SpacePushRelay {
   private readonly renewalPort?: SpaceRenewalPort
   private readonly allowedAuthorityDids: Set<string> | null
   private readonly allowInsecureTargets: boolean
+  private readonly rendezvous: PreviewRendezvous
+  private readonly previewGraceMs: number
 
   constructor(deps: SpacePushRelayDeps) {
+    this.rendezvous = deps.rendezvous ?? sharedPreviewRendezvous
+    this.previewGraceMs = deps.previewGraceMs ?? DEFAULT_PREVIEW_GRACE_MS
     this.repository = deps.repository
     this.dispatcher = deps.dispatcher
     this.renewalPort = deps.renewalPort
@@ -199,14 +212,25 @@ export class SpacePushRelay {
         return { deduplicated: true, delivered: 0, pruned: 0 }
       }
       registration.recordSpaceRev(update.spaceRev)
+      // The writer already announced this write with its own preview push
+      const covered = registration.consumePreviewCredit(input.now)
+      await this.repository.save(registration)
+      if (covered) {
+        return { deduplicated: false, delivered: 0, pruned: 0, coveredByPreview: true }
+      }
+
+      // The writer's preview may still be in flight (it is published after the write succeeds)
+      const preview = await this.rendezvous.wait(registration.space, this.previewGraceMs)
+      const fresh = (await this.repository.findBySpace(registration.space)) ?? registration
       const signal: BlindPushSignal = {
         kind: 'repo_write',
-        space: registration.space,
+        space: fresh.space,
         repo: update.repo,
         spaceRev: update.spaceRev,
-        receivedAt
+        receivedAt,
+        ...(preview ? { preview } : {})
       }
-      const res = await this.deliverAndPrune(registration, signal, true)
+      const res = await this.deliverAndPrune(fresh, signal, false)
       return { deduplicated: false, delivered: res.delivered, pruned: res.pruned }
     }
 
@@ -257,6 +281,40 @@ export class SpacePushRelay {
     }
 
     throw new RelayError('Unsupported space update type', 'UNSUPPORTED_UPDATE', 400)
+  }
+
+  /**
+   * A writer holding the space's notify token publishes an opaque, end-to-end encrypted preview
+   * right after its write succeeds. It either rides on the repoWrite push that is already waiting
+   * for it, or is pushed now and leaves a credit so that write's repoWrite is not pushed again.
+   * Either way the text always belongs to a write that really happened.
+   */
+  async publishPreview(input: { space: string; token: string; preview: string; now?: Date }) {
+    SpaceRegistration.assertValidPreview(input.preview)
+    const registration = await this.requireNotifyAuth(input.space, input.token)
+    const now = input.now ?? new Date()
+    registration.assertPreviewRateLimit(now)
+    await this.repository.save(registration)
+    if (this.rendezvous.offer(registration.space, input.preview)) {
+      return { mode: 'attached' as const, delivered: 0, pruned: 0 }
+    }
+    registration.addPreviewCredit(now)
+    const signal: BlindPushSignal = {
+      kind: 'repo_write',
+      space: registration.space,
+      receivedAt: now.toISOString(),
+      preview: input.preview
+    }
+    const res = await this.deliverAndPrune(registration, signal, true)
+    return {
+      mode: 'pushed' as const,
+      delivered: res.delivered,
+      pruned: res.pruned,
+      // Operator diagnostics only: subscription ids and transport errors, never content
+      failures: res.outcomes
+        .filter((o) => !o.delivered && !o.gone)
+        .map((o) => ({ subscriptionId: o.subscriptionId, error: o.error }))
+    }
   }
 
   async runRenewalAlarm(space: string, now: Date = new Date()) {

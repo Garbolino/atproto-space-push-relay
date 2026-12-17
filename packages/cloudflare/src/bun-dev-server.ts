@@ -6,6 +6,7 @@ import {
 
 const port = Number(process.env.PORT ?? 8787)
 const publicBaseUrl = process.env.PUBLIC_BASE_URL ?? `http://localhost:${port}`
+const previewGraceMs = Number(process.env.PREVIEW_GRACE_MS ?? 0) || 0
 const allowedAuthorityDids = process.env.ALLOWED_AUTHORITY_DIDS?.split(/[\s,]+/)
   .map((d) => d.trim())
   .filter(Boolean)
@@ -20,6 +21,7 @@ const server = Bun.serve({
       repository,
       dispatcher,
       allowedAuthorityDids,
+      previewGraceMs,
       allowInsecureTargets: true,
       runtime: 'bun'
     })

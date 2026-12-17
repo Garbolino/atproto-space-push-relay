@@ -29,5 +29,7 @@ export interface RelayWorkerEnv {
   VAPID_SUBJECT?: string
   VAPID_PUBLIC_KEY?: string
   VAPID_PRIVATE_KEY_JWK?: string
+  /** ms a repoWrite waits for its writer's E2EE preview (0/unset = pure blind tickles). */
+  PREVIEW_GRACE_MS?: string
   SPACE_RELAY: DurableObjectNamespaceLike
 }
