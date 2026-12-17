@@ -1,0 +1,24 @@
+{
+  "name": "atproto-space-push-relay-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run --cwd packages/cloudflare dev:bun",
+    "demo": "bun run examples/local-demo.ts",
+    "generate-vapid": "bun run scripts/generate-vapid.ts",
+    "test": "bun test packages",
+    "typecheck": "bunx tsc --noEmit",
+    "check": "bunx biome check .",
+    "check:write": "bunx biome check --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.2.2",
+    "@types/bun": "latest",
+    "typescript": "^5.8.0"
+  }
+}

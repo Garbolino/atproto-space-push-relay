@@ -1,0 +1,22 @@
+name = "atproto-space-push-relay"
+main = "src/worker.ts"
+compatibility_date = "2026-12-01"
+
+# Optional override if serving behind a custom domain or reverse proxy.
+# When omitted, the Worker auto-detects its own origin from request.url.
+# [vars]
+# PUBLIC_BASE_URL = "https://push.example.com"
+
+[[durable_objects.bindings]]
+name = "SPACE_RELAY"
+class_name = "SpaceRelayDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SpaceRelayDurableObject"]
+
+# Optional secrets (configure via `wrangler secret put`):
+# ALLOWED_AUTHORITY_DIDS  comma-separated DIDs allowed to register spaces (open if unset)
+# VAPID_SUBJECT           e.g. mailto:admin@example.com
+# VAPID_PUBLIC_KEY        base64url-encoded uncompressed P-256 public key
+# VAPID_PRIVATE_KEY_JWK   JSON-serialized P-256 private JWK

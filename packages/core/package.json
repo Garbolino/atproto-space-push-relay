@@ -1,0 +1,21 @@
+{
+  "name": "atproto-space-push-relay",
+  "version": "0.1.0",
+  "description": "Blind, runtime-agnostic push notification relay core for AT Protocol Spaces (confirmRegistration + notifySpaceUpdate)",
+  "license": "MIT",
+  "module": "index.ts",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./index.ts",
+    "./domain": "./domain/index.ts",
+    "./application": "./application/index.ts",
+    "./infrastructure": "./infrastructure/index.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "atproto-space-push-relay-cloudflare",
+  "version": "0.1.0",
+  "description": "Cloudflare Workers + Durable Objects deployment for atproto-space-push-relay",
+  "license": "MIT",
+  "module": "src/worker.ts",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev:bun": "bun run src/bun-dev-server.ts"
+  },
+  "dependencies": {
+    "atproto-space-push-relay": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  }
+}
